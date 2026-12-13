@@ -35,9 +35,10 @@
 ## Development Setup
 
 ### Prerequisites
-- Python 3.8 or later.
-- AWS CLI configured with appropriate permissions.
-- Redis instance running locally or on a configured endpoint.
+- Python 3.9 or later.
+- Redis running locally or available through `CELERY_BROKER_URL`.
+- Google Chrome installed for Selenium price checks.
+- A Resend API key in `.env`; the sender domain must be verified in Resend.
 
 ### Local Development
 
@@ -54,27 +55,43 @@
    ```
 
 #### Backend
-1. Navigate to the backend directory:
+1. From the repository root, create a virtual environment and install dependencies:
    ```bash
-   cd backend
+   python3 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
    ```
-2. Install dependencies:
+2. Install and start Redis (on Ubuntu):
    ```bash
-   pip install -r requirements.txt
+   sudo apt install redis-server
+   sudo systemctl enable --now redis-server
    ```
-3. Start Redis:
+3. Configure Resend (use `cp -n` so an existing config is preserved):
    ```bash
-   redis-server
+   cp -n .env.example .env
    ```
-4. Set environment variables for email credentials and app configuration.
-5. Start the backend server:
+   Set `RESEND_API_KEY` and `SUPPORT_EMAIL` in `.env`. Do not commit real credentials.
+   Install Google Chrome for your platform; `webdriver-manager` downloads the matching ChromeDriver.
+4. Start the Flask API:
    ```bash
-   flask run
+   .venv/bin/python -m flask --app main run
    ```
-6. Start Celery:
+5. In another terminal, start a Celery worker:
    ```bash
-   celery -A app.celery worker --loglevel=info
+   .venv/bin/celery -A main.celery worker --loglevel=info
    ```
+6. Confirm the API is available at `http://127.0.0.1:5000/` and `http://127.0.0.1:5000/status`.
+
+Set `CELERY_BROKER_URL` to use a Redis broker other than `redis://localhost:6379/0`. `CELERY_RESULT_BACKEND` can be set separately; otherwise it uses the broker URL.
+
+### Test email delivery
+
+Send a real test email directly through Resend without starting a price-tracking task:
+
+```bash
+.venv/bin/python -c 'from main import send_email; send_email("PrcDrop test email", "This is a test of Resend delivery.", "you@example.com")'
+```
+
+Replace `you@example.com` with an address you can access. Successful delivery logs a Resend email ID; failures raise an error. Check the recipient's inbox and spam folder, and confirm the message in the Resend dashboard.
 
 ---
 
@@ -86,11 +103,11 @@
 - `script.js`: Includes form validation and API interaction.
 
 ### Backend
-- `app.py`: Main Flask application.
+- `main.py`: Main Flask application.
 - `celery_config.py`: Celery setup.
 - `logger_config.py`: Logging configuration.
 - `price_selectors.json`: Stores domain names and CSS selectors for price tracking.
-- `email_config.json`: Email credentials for sending notifications.
+- `.env`: Resend API key and support email (create from `.env.example`).
 
 ---
 
@@ -157,8 +174,9 @@
   - Ensure `price_selectors.json` is up to date.
   - Use browser developer tools to debug the selector.
 - **Email Not Sent**:
-  - Verify email credentials in `email_config.json`.
-  - Check SMTP server availability.
+  - Verify `RESEND_API_KEY` in `.env` and confirm the sender domain is verified in Resend.
+  - Check the Resend dashboard for delivery errors and recipient suppression.
+  - Check application logs for errors.
 - **Background Tasks Failing**:
   - Check Celery and Redis logs for errors.
 

@@ -3,9 +3,6 @@ from celery_config import make_celery
 from logger_config import configure_logging
 from celery import shared_task
 from celery.exceptions import MaxRetriesExceededError
-import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 import json
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -19,11 +16,18 @@ from flask_cors import CORS
 import time
 import threading
 import logging
+import os
+from dotenv import load_dotenv
+load_dotenv()  # Reads .env and loads variables into os.environ
+import resend
+from resend.exceptions import ResendError
+
+resend.api_key = os.environ.get("RESEND_API_KEY")
 
 app = Flask(__name__)
 
 # Enable CORS for the specific frontend domain
-CORS(app, resources={r"/*": {"origins": "https://prcdrop.co.za"}})
+CORS(app, resources={r"/*": {"origins": "https://prcdrop.me"}})
 
 # Configure Celery
 celery = make_celery(app)
@@ -52,7 +56,6 @@ def load_json(file_path):
         logging.error(f"Error loading JSON file {file_path}: {e}")
 
 selectors = load_json('price_selectors.json')
-email_config = load_json('email_config.json')
 
 # Normalize domain by stripping "www."
 def normalize_domain(domain):
@@ -61,21 +64,25 @@ def normalize_domain(domain):
     return domain
 
 # Email function
-def send_email(subject, body, sender_email, sender_password, receiver_email):
-    msg = MIMEMultipart()
-    msg['From'] = sender_email
-    msg['To'] = receiver_email
-    msg['Subject'] = subject
-    msg.attach(MIMEText(body, "plain"))
+def send_email(subject, body, receiver_email):
+    if not resend.api_key:
+        logging.error("RESEND_API_KEY is not set.")
+        raise ValueError("Missing RESEND_API_KEY")
 
     try:
-        server = smtplib.SMTP("smtp.gmail.com", 587)
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.sendmail(sender_email, receiver_email, msg.as_string())
-        server.quit()
+        response = resend.Emails.send({
+            "from": "PriceDrop Alerts <alerts@mail.prcdrop.me>",
+            "to": [receiver_email],
+            "subject": subject,
+            "text": body,
+        })
+        logging.info(f"Email sent to {receiver_email}. ID: {response['id']}")
+    except ResendError as e:
+        logging.error(f"Resend API error sending to {receiver_email}: {e}")
+        raise
     except Exception as e:
-        logging.error(f"Error sending email: {e}")
+        logging.error(f"Unexpected error sending email: {e}")
+        raise
 
 # Price tracking function
 def check_price(url, selectors):
@@ -133,7 +140,7 @@ def track_price_drop(self, url, email, initial_price=None):
         logging.info(f"Price drop detected for {url}: Current Price = R{current_price:.2f}, Initial Price = R{initial_price:.2f}")
         subject = "Price Drop Alert!"
         body = f"The price for your product is now R{current_price:.2f}\n\nCheck it out here:\n{url}"
-        send_email(subject, body, email_config['sender_email'], email_config['sender_password'], email)
+        send_email(subject, body, email)
         logging.info("notification sent")
         return
     else:
@@ -159,9 +166,13 @@ def track_discount():
             logging.info(f"Add support for {domain}")
             subject = "Website Support!"
             body = f"Add website support for {domain}"
-            send_email(subject, body, email_config['sender_email'], email_config['sender_password'], email_config['support_email'])
+            support_email = os.environ.get("SUPPORT_EMAIL")
+            if not support_email:
+                logging.error("SUPPORT_EMAIL is not set.")
+                return jsonify({"error": "Support email is not configured."}), 500
+            send_email(subject, body, support_email)
             return jsonify({"message": "This website is not supported yet. We are working to add it within 24 hours—please check back soon!"}), 200
-        
+
         # Start price tracking in a background thread
         track_price_drop.delay(url, email)
         logging.info(f"Tracking initiated for {url}")
@@ -189,7 +200,7 @@ def status():
         "message": "Service is running",
         "threads": threading.active_count(),
         "selectors_loaded": bool(selectors),
-        "email_config_valid": bool(email_config)
+        "email_config_valid": bool(resend.api_key)
     }), 200
 
 # Home route
