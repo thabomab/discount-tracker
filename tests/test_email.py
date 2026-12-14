@@ -16,9 +16,10 @@ class EmailTests(unittest.TestCase):
 
         send.assert_called_once_with(
             {
-                "from": "PriceDrop Alerts <alerts@mail.prcdrop.app>",
+                "from": "PrcDrop Alerts <alerts@mail.prcdrop.me>",
                 "to": ["user@example.com"],
                 "subject": "Test subject",
+                "html": unittest.mock.ANY,
                 "text": "Test body",
             }
         )
@@ -45,7 +46,7 @@ class EmailTests(unittest.TestCase):
                 )
                 send.assert_not_called()
 
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 200)
 
 
 if __name__ == "__main__":

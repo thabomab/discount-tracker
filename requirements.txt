@@ -1,8 +1,11 @@
 Flask
 Flask-Cors
+Flask-SQLAlchemy
+beautifulsoup4
 celery[redis]
 selenium
 webdriver-manager
 gunicorn
 python-dotenv
+requests
 resend

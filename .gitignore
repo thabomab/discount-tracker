@@ -4,3 +4,4 @@ __pycache__/
 *.log
 .env
 email_config.json
+instance/
