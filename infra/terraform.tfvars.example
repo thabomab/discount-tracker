@@ -1,0 +1,8 @@
+aws_region       = "eu-north-1"
+instance_type    = "t3.small"
+key_name         = "replace-with-ec2-key-pair-name"
+ssh_allowed_cidr = "203.0.113.10/32"
+github_repo_url  = "https://github.com/thabomab/discount-tracker.git"
+resend_api_key   = "replace-with-resend-api-key"
+support_email    = "support@example.com"
+api_base_url     = "https://api.prcdrop.me"

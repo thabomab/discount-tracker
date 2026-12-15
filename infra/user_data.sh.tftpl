@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec > >(tee -a /var/log/prcdrop-bootstrap.log) 2>&1
+
+if [[ ! -f /swapfile ]]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+fi
+swapon /swapfile
+grep -qE '^/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+cat > /etc/sysctl.d/99-prcdrop-swap.conf <<'SYSCTL'
+vm.swappiness=10
+SYSCTL
+sysctl --system
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  python3-pip python3-venv git curl gnupg redis-server \
+  debian-keyring debian-archive-keyring apt-transport-https
+
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+  | gpg --dearmor --yes -o /etc/apt/keyrings/google-chrome.gpg
+chmod 0644 /etc/apt/keyrings/google-chrome.gpg
+echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main' \
+  > /etc/apt/sources.list.d/google-chrome.list
+
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
+  | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
+  > /etc/apt/sources.list.d/caddy-stable.list
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y google-chrome-stable caddy
+systemctl enable --now redis-server
+
+install -d -o ubuntu -g ubuntu /opt/prcdrop
+git clone '${github_repo_url}' /opt/prcdrop
+install -d -o ubuntu -g ubuntu /opt/prcdrop/instance /opt/prcdrop/logs
+runuser -u ubuntu -- python3 -m venv /opt/prcdrop/.venv
+runuser -u ubuntu -- /opt/prcdrop/.venv/bin/python -m pip install --upgrade pip
+runuser -u ubuntu -- /opt/prcdrop/.venv/bin/python -m pip install \
+  -r /opt/prcdrop/requirements.txt gunicorn
+
+{
+  printf 'RESEND_API_KEY='
+  printf '%s' '${resend_api_key_b64}' | base64 --decode
+  printf '\nSUPPORT_EMAIL='
+  printf '%s' '${support_email_b64}' | base64 --decode
+  printf '\nAPI_BASE_URL=%s\n' '${api_base_url}'
+} > /opt/prcdrop/.env
+chown ubuntu:ubuntu /opt/prcdrop/.env
+chmod 600 /opt/prcdrop/.env
+
+cat > /etc/caddy/Caddyfile <<'CADDY'
+api.prcdrop.me {
+  reverse_proxy 127.0.0.1:5000
+}
+CADDY
+caddy validate --config /etc/caddy/Caddyfile
+systemctl enable --now caddy
+systemctl reload caddy
+
+cat > /etc/systemd/system/prcdrop-api.service <<'SERVICE'
+[Unit]
+Description=PrcDrop Flask API
+After=network.target redis-server.service
+Requires=redis-server.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/prcdrop
+EnvironmentFile=/opt/prcdrop/.env
+ExecStart=/opt/prcdrop/.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:5000 main:app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+cat > /etc/systemd/system/prcdrop-worker.service <<'SERVICE'
+[Unit]
+Description=PrcDrop Celery Worker
+After=network.target redis-server.service prcdrop-api.service
+Requires=redis-server.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/prcdrop
+EnvironmentFile=/opt/prcdrop/.env
+ExecStart=/opt/prcdrop/.venv/bin/celery -A main.celery worker --loglevel=info --concurrency=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+cat > /etc/systemd/system/prcdrop-beat.service <<'SERVICE'
+[Unit]
+Description=PrcDrop Celery Beat
+After=network.target redis-server.service prcdrop-api.service
+Requires=redis-server.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/prcdrop
+EnvironmentFile=/opt/prcdrop/.env
+ExecStart=/opt/prcdrop/.venv/bin/celery -A main.celery beat --loglevel=info
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+systemctl daemon-reload
+systemctl enable --now prcdrop-api.service prcdrop-worker.service prcdrop-beat.service

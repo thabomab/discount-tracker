@@ -5,3 +5,7 @@ __pycache__/
 .env
 email_config.json
 instance/
+infra/.terraform/
+infra/*.tfstate*
+infra/tfplan
+infra/terraform.tfvars
